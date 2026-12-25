@@ -11,6 +11,7 @@ Covers, for this Android 2.2-based ICON Health & Fitness console (ProForm Pro 90
 - Root-causing a silent "found an update, rebooted, nothing changed" failure down to `/data` partition exhaustion, using the device's own logs
 - Freeing enough storage to let the update actually install
 - A permanent fix for the console's clock resetting to `Jan 1 2012` on every reboot (`patches/start-ifit.sh`)
+- Fixing a screen that goes to sleep and won't wake without a power cycle
 - What the update actually turned out to be (iFit's official end-of-life notice for this console), and what's realistically left afterward
 
 ## Contents

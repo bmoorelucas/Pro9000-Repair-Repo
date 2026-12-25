@@ -29,7 +29,8 @@ This likely applies, with minor variation, to other ICON Health & Fitness consol
 10. [Permanent clock fix: NTP sync on every boot](#10-permanent-clock-fix-ntp-sync-on-every-boot)
 11. [Post-update quirks](#11-post-update-quirks)
 12. [What's left: life after iFit](#12-whats-left-life-after-ifit)
-13. [Safety notes / disclaimer](#13-safety-notes--disclaimer)
+13. [Screen goes to sleep and won't wake](#13-screen-goes-to-sleep-and-wont-wake)
+14. [Safety notes / disclaimer](#14-safety-notes--disclaimer)
 
 ---
 
@@ -114,7 +115,7 @@ Before changing anything else, back up everything. This device's storage is a mi
 Two protocol gotchas with this ancient `adbd`:
 
 - **`adb exec-out` doesn't work** — it returns `error: closed`. This `adbd` predates that feature.
-- **Plain `adb shell dd ... > localfile` corrupts binary data** (CRLF translation in the old shell protocol — a 256KB file came back as 256,095 bytes). The reliable pattern is always: write the file **on-device** first (`dd if=... of=/mnt/sdcard/tmp/out.img`), then `adb pull` it (the binary-safe `sync:` protocol), and verify with matching `md5sum`/`sha256sum` on both sides.
+- **Plain `adb shell dd ... > localfile` corrupts binary data** (CRLF translation in the old shell protocol — a 262,144-byte file came back as 262,239 bytes). The reliable pattern is always: write the file **on-device** first (`dd if=... of=/mnt/sdcard/tmp/out.img`), then `adb pull` it (the binary-safe `sync:` protocol), and verify with matching `md5sum`/`sha256sum` on both sides.
 
 Package the result into one archive and verify its checksum again after moving it anywhere.
 
@@ -161,7 +162,17 @@ This is **not a bug and not something the storage/clock fixes caused** — it's 
 
 ## 10. Permanent clock fix: NTP sync on every boot
 
-Root cause of the clock resetting: this console has a real on-SoC RTC chip (`s3c2410-rtc`, confirmed registered by the kernel as `/dev/rtc0`), so it's not purely software time — but it behaves as if it has no working battery/supercap backup, since the clock resets to a fixed `Jan 1, 2012` default on every plain *software* reboot, not just a cold power cycle. (A battery-backed RTC should survive a warm reboot without issue.) Whether there's a genuinely missing/dead coin cell on the board, or no RTC backup power was ever populated on this cost-reduced design, wasn't conclusively determined — and isn't practical to investigate further, since the board is embedded in the treadmill chassis. Either way, the fix below sidesteps the question entirely.
+Root cause of the clock resetting: the console does it on purpose. `init.rc` runs this on every boot:
+
+```
+# Set the system clock to a more recent date than Jan 1, 1970
+# This is so SSL certificates have a better chance of being valid
+service setclock /system/bin/busybox date --set "2012-01-01 08:00"
+```
+
+A `time-sync` service that would have corrected it afterward is present in the same file but commented out. The board does have an RTC (`s3c2410-rtc`, `/dev/rtc0`), but because the date is overwritten at every boot, the reset says nothing about whether it has a working backup battery.
+
+*Correction: an earlier version of this document blamed a missing or dead RTC battery. That was wrong.*
 
 The device already ships working time-sync tooling that just isn't wired into the boot sequence:
 
@@ -186,7 +197,7 @@ done
 
 To deploy: `mount -o remount,rw /system`, then `adb push patches/start-ifit.sh /system/opt/icon/bin/start-ifit.sh` (back up the original first!), `chmod 755` it, and reboot to test.
 
-**Validated across two real reboots.** The first test reboot failed to sync within the 30-second retry window — almost certainly because Wi-Fi association + DHCP hadn't completed yet that time (cheap embedded Wi-Fi can take 60-90+ seconds after a cold boot). A later reboot succeeded on the very first attempt, confirmed directly from the on-device logs (`/mnt/firmware/log/main*`):
+**Tested on real reboots.** After the first test reboot the clock was still wrong several minutes later. The cause was not confirmed; Wi-Fi not being connected during the 30-second retry window is the likely one. A later reboot succeeded on the very first attempt, confirmed directly from the on-device logs (`/mnt/firmware/log/main*`):
 ```
 D/iFit: Syncing clock via NTP before launch...
 D/iFit: Clock sync succeeded on attempt 1
@@ -209,7 +220,29 @@ iFit's own licensed workout videos and route/map content are gone for good on an
 
 None of this was implemented as part of this write-up — it's left here as a pointer for further work.
 
-## 13. Safety notes / disclaimer
+## 13. Screen goes to sleep and won't wake
+
+**Symptom:** the display goes dark and won't come back. The console's touch buttons still beep, but only pulling the power restores the screen.
+
+**Immediate recovery:** plug in a USB keyboard and press **Home**. No power cycle needed.
+
+**Fix:** in Android (not iFit) settings, set **Settings > Display > Screen timeout** to **Never**. No root or adb required.
+
+**Cause:** Android's screen timeout was 10 minutes. The iFit app normally keeps the screen on, but it restarts itself after 60 idle minutes, and Android turned the screen off at that moment:
+
+```
+09:51:43.162 D/IdleService: Idled out, restarting
+09:51:43.162 D/IdleService: Seconds idle -- 3621
+09:51:43.525 I/power: *** set_screen_state 0
+```
+
+A second logged failure came as a workout closed. This Android build's key layout wakes the screen only for certain keys (Home, Back, Menu, Power and similar), and nothing on the console appeared to send one. Android also starts a 15-minute Wi-Fi shutoff timer when the screen goes off, so the console may drop off the network too.
+
+**Result:** with the timeout set to Never, the screen stays on while the safety key is in. With the key removed the screen still goes black after a while, but reinserting the key wakes it.
+
+**Tradeoff:** the backlight stays on while the treadmill is powered with the key in, so remove the key or switch it off when you're done.
+
+## 14. Safety notes / disclaimer
 
 - This device is end-of-life and unsupported by iFit/ProForm. Everything here is done at your own risk, voids any remaining warranty, and could render your console unbootable if a step is done incorrectly (especially anything touching `/system/build.prop` or the partition table).
 - **Always back up before changing anything** (section 6). A tested, checksum-verified backup is what makes every other step here safe to attempt.
